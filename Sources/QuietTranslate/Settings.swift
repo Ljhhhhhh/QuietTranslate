@@ -1,5 +1,48 @@
 import Foundation
+import NaturalLanguage
 import Security
+import Carbon.HIToolbox
+
+struct HotKeyBinding: Codable, Hashable {
+    let keyCode: Int
+    let modifiers: Int
+    let key: String
+
+    static let defaultSelection = Self(keyCode: kVK_ANSI_D, modifiers: optionKey, key: "D")
+    static let defaultInput = Self(keyCode: kVK_ANSI_T, modifiers: optionKey, key: "T")
+    private static let modifiersMask = cmdKey | optionKey | controlKey | shiftKey
+
+    var isValid: Bool {
+        (0...127).contains(keyCode) && !key.isEmpty &&
+        modifiers & (cmdKey | optionKey | controlKey) != 0 && modifiers & ~Self.modifiersMask == 0
+    }
+
+    var displayString: String {
+        [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
+            .filter { modifiers & $0.0 != 0 }.map(\.1).joined() + key
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.keyCode == rhs.keyCode && lhs.modifiers == rhs.modifiers
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(keyCode)
+        hasher.combine(modifiers)
+    }
+}
+
+struct GeneralPreferences: Codable, Equatable {
+    var onlinePhoneticsEnabled = true
+    var dictionaryModeEnabled = true
+    var selectionHotKey = HotKeyBinding.defaultSelection
+    var inputHotKey = HotKeyBinding.defaultInput
+    var voiceID: String?
+}
+
+extension Notification.Name {
+    static let quietTranslateSettingsDidChange = Self("QuietTranslate.SettingsDidChange")
+}
 
 struct EngineConfiguration: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
@@ -40,6 +83,20 @@ enum Settings {
     private static let d = UserDefaults.standard
     static let maxInput = 5000
     static let timeout: TimeInterval = 60
+
+    static var general: GeneralPreferences {
+        guard let data = d.data(forKey: "generalPreferences"),
+              let saved = try? JSONDecoder().decode(GeneralPreferences.self, from: data) else {
+            return GeneralPreferences()
+        }
+        return saved
+    }
+
+    static func saveGeneral(_ preferences: GeneralPreferences) {
+        guard let data = try? JSONEncoder().encode(preferences) else { return }
+        d.set(data, forKey: "generalPreferences")
+        NotificationCenter.default.post(name: .quietTranslateSettingsDidChange, object: nil)
+    }
 
     static func error(_ message: String) -> NSError {
         NSError(domain: "QuietTranslate.Settings", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -135,6 +192,20 @@ enum Settings {
     }
 }
 
+enum TranslationStyle: String, CaseIterable, Identifiable {
+    case standard, concise, formal, technical
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: "默认"
+        case .concise: "简洁"
+        case .formal: "书面"
+        case .technical: "技术"
+        }
+    }
+}
+
 enum Direction: String, CaseIterable, Identifiable {
     case auto, toChinese, toEnglish
     var id: String { rawValue }
@@ -145,14 +216,31 @@ enum Direction: String, CaseIterable, Identifiable {
         case .toEnglish: "→ 英语"
         }
     }
-    /// 自动模式：含 CJK 则译成英语，否则译成中文。
     func target(for text: String) -> String {
         switch self {
         case .toChinese: return "Simplified Chinese"
         case .toEnglish: return "English"
         case .auto:
-            let cjk = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-            return cjk ? "English" : "Simplified Chinese"
+            var han = 0
+            var latin = 0
+            for scalar in text.unicodeScalars {
+                switch scalar.value {
+                case 0x3041...0x3096, 0x30A1...0x30FA, 0x31F0...0x31FF, 0xFF66...0xFF9D,
+                     0x1100...0x11FF, 0x3131...0x318E, 0xAC00...0xD7A3:
+                    return "Simplified Chinese"
+                case 0x41...0x5A, 0x61...0x7A:
+                    latin += 1
+                default:
+                    if scalar.properties.isIdeographic { han += 1 }
+                }
+            }
+            guard han > 0 else { return "Simplified Chinese" }
+            if han + latin <= 12 { return han >= latin ? "English" : "Simplified Chinese" }
+            switch NLLanguageRecognizer.dominantLanguage(for: text) {
+            case .simplifiedChinese, .traditionalChinese: return "English"
+            case nil, .undetermined: return han >= latin ? "English" : "Simplified Chinese"
+            default: return "Simplified Chinese"
+            }
         }
     }
 }

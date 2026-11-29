@@ -5,9 +5,17 @@ import SwiftUI
 // No network or Keychain access: drive request lifetime with controlled streams.
 enum Translator {
     @MainActor static var calls: [(String, String)] = []
+    @MainActor static var styles: [TranslationStyle] = []
+    @MainActor static var dictionaryModes: [Bool] = []
     @MainActor static var continuations: [AsyncThrowingStream<String, Error>.Continuation] = []
     @MainActor static func stream(_ text: String, direction: Direction, engine: EngineConfiguration) -> AsyncThrowingStream<String, Error> {
+        stream(text, direction: direction, engine: engine, style: .standard, dictionaryMode: false)
+    }
+    @MainActor static func stream(_ text: String, direction: Direction, engine: EngineConfiguration,
+                                  style: TranslationStyle, dictionaryMode: Bool) -> AsyncThrowingStream<String, Error> {
         calls.append((engine.id, text))
+        styles.append(style)
+        dictionaryModes.append(dictionaryMode)
         return AsyncThrowingStream { continuations.append($0) }
     }
 }
@@ -25,10 +33,22 @@ enum Translator {
     }
 
     @MainActor static func main() async throws {
+        assert(Direction.auto.target(for: "Please review the 汉字 sample before merging.") == "Simplified Chinese")
+        assert(Direction.auto.target(for: "请帮我确认 API 是否可以正常使用。") == "English")
+        assert(Direction.auto.target(for: "日本語の文章を翻訳する") == "Simplified Chinese")
+        assert(Direction.auto.target(for: "안녕하세요") == "Simplified Chinese")
+        assert(Direction.auto.target(for: "你好") == "English")
+        assert(Direction.toEnglish.target(for: "review") == "English")
         let defaults = UserDefaults.standard
         let domain = ProcessInfo.processInfo.processName
         defaults.removePersistentDomain(forName: domain)
         defer { defaults.removePersistentDomain(forName: domain) }
+        var general = Settings.general
+        assert(general == GeneralPreferences())
+        assert(general.selectionHotKey.displayString == "⌥D")
+        general.voiceID = "test-voice"
+        Settings.saveGeneral(general)
+        assert(Settings.general == general)
         let fresh = try Settings.loadEngines()
         assert(fresh.engines.isEmpty && fresh.preferredID.isEmpty)
         let unconfigured = TranslationModel(phoneticLookup: MockPhonetics.lookup)
@@ -74,6 +94,20 @@ enum Translator {
         let restored = try Settings.loadEngines()
         assert(restored == preferences)
         let model = TranslationModel(phoneticLookup: MockPhonetics.lookup)
+        general.onlinePhoneticsEnabled = false
+        general.dictionaryModeEnabled = false
+        Settings.saveGeneral(general)
+        model.source = "privacy check"
+        model.translate()
+        await settle()
+        assert(MockPhonetics.continuations.isEmpty)
+        assert(Translator.dictionaryModes.last == false)
+        model.cancel()
+        Translator.calls = []
+        Translator.continuations = []
+        general.onlinePhoneticsEnabled = true
+        general.dictionaryModeEnabled = true
+        Settings.saveGeneral(general)
         model.source = "first"
         model.translate()
         await settle()
@@ -139,8 +173,54 @@ enum Translator {
         await settle()
         assert(MockPhonetics.continuations.count == lookups)
         assert(model.phonetics?.us == "həˈloʊ")
+        model.retryPhonetics()
+        await settle()
+        let callsBeforePhoneticRetry = Translator.calls.count
+        Translator.continuations.last?.yield("你好")
+        Translator.continuations.last?.finish()
+        MockPhonetics.continuations.last?.resume(throwing: Settings.error("offline"))
+        await settle()
+        guard case .failed = model.phoneticPhase else { preconditionFailure("Expected phonetic failure") }
+        model.retryPhonetics()
+        await settle()
+        model.cancel("local")
+        assert(model.phoneticPhase == .loading)
+        MockPhonetics.continuations.last?.resume(returning: Phonetics(us: "həˈloʊ"))
+        await settle()
+        assert(model.phonetics?.us == "həˈloʊ")
+        assert(model.selectedResult?.output == "你好")
+        assert(Translator.calls.count == callsBeforePhoneticRetry)
         model.source = "changed"
         assert(model.phonetics == nil)
+        model.isPinned = true
+        model.reset(preservingPin: true)
+        assert(model.isPinned)
+        model.reset()
+        assert(!model.isPinned)
+        model.source = "转瞬即逝"
+        model.style = .formal
+        model.direction = .toEnglish
+        let previousLookups = MockPhonetics.continuations.count
+        model.translate()
+        await settle()
+        assert(Translator.styles.last == .formal && Translator.dictionaryModes.last == false)
+        Translator.continuations.last?.yield("fleeting")
+        Translator.continuations.last?.finish()
+        await settle()
+        assert(MockPhonetics.continuations.count == previousLookups + 1)
+        assert(model.outputPhoneticPhase == .loading)
+        MockPhonetics.continuations.last?.resume(returning: Phonetics(us: "ˈfliːtɪŋ"))
+        await settle()
+        assert(model.outputPhonetics?.us == "ˈfliːtɪŋ")
+        model.swapTranslationToSource()
+        await settle()
+        assert(model.source == "fleeting" && model.direction == .toChinese)
+        assert(model.outputPhonetics == nil && Translator.dictionaryModes.last == true)
+        model.source = "A complete sentence."
+        MockPhonetics.continuations.last?.resume(returning: Phonetics(us: "outdated"))
+        Translator.continuations.last?.yield("outdated")
+        await settle()
+        assert(model.phonetics == nil && !model.hasCopyableOutput)
         model.cancel()
         defaults.set(Data("broken".utf8), forKey: "enginePreferences")
         model.reset()
