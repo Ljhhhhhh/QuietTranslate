@@ -15,7 +15,7 @@ struct DirectionMenu: View {
         }
     }
 
-    // 有原文时显示实际方向；语境不是“标准”时以强调色附在后面。
+    // 有原文时显示实际方向。
     private var label: String {
         if m.direction == .auto, m.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return title(for: .auto)
@@ -27,12 +27,7 @@ struct DirectionMenu: View {
         Button {
             isPresented.toggle()
         } label: {
-            HStack(spacing: 0) {
-                Text(label)
-                if m.style != .standard {
-                    Text(" · \(m.style.label)").foregroundStyle(Celadon.accent)
-                }
-            }
+            Text(label)
             .foregroundStyle(Celadon.muted)
             .padding(.horizontal, 4).padding(.vertical, 2)
             .contentShape(Rectangle())
@@ -40,8 +35,8 @@ struct DirectionMenu: View {
         .buttonStyle(.plain)
         .modifier(PanelControlFeedback(isPressed: isPresented))
         .fixedSize()
-        .accessibilityLabel("翻译方向与语境")
-        .accessibilityValue(title(for: m.direction) + "，" + m.style.label)
+        .accessibilityLabel("翻译方向")
+        .accessibilityValue(title(for: m.direction))
         .help(toEnglish ? "当前译为英语" : "当前译为简体中文")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
@@ -49,15 +44,6 @@ struct DirectionMenu: View {
                     row(title(for: direction), selected: m.direction == direction) {
                         guard m.direction != direction else { return }
                         m.direction = direction
-                        retranslate()
-                    }
-                }
-                Hairline().padding(.vertical, 4)
-                Text("语境").font(.system(size: 11)).foregroundStyle(Celadon.muted).padding(.horizontal, 10)
-                ForEach(TranslationStyle.allCases) { style in
-                    row(style.label, selected: m.style == style) {
-                        guard m.style != style else { return }
-                        m.style = style
                         retranslate()
                     }
                 }
@@ -95,6 +81,12 @@ struct DirectionMenu: View {
 // NSTextView 先处理输入法组合；只有未组合的 Return 才提交。
 private final class SourceTextView: NSTextView {
     var submit: () -> Void = {}
+    var onActivate: () -> Void = {}
+
+    override func mouseDown(with event: NSEvent) {
+        onActivate()
+        super.mouseDown(with: event)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -148,6 +140,8 @@ struct SourceEditor: NSViewRepresentable {
     /// 翻译完成后原文退为次要色小字，并只露出前两行；再次输入会使译文失效，自动恢复。
     var dimmed = false
     var maxHeight: CGFloat = 140
+    /// 用户点进原文框时调用；折叠态据此展开为完整的墨色原文。
+    var onActivate: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -199,6 +193,7 @@ struct SourceEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let editor = scroll.documentView as? SourceTextView else { return }
         editor.submit = submit
+        editor.onActivate = onActivate
         if context.coordinator.dimmed != dimmed {
             context.coordinator.dimmed = dimmed
             Self.style(editor, dimmed: dimmed)
@@ -222,7 +217,10 @@ struct SourceEditor: NSViewRepresentable {
         guard let width = proposal.width, width > 0,
               let editor = scroll.documentView as? NSTextView,
               let container = editor.textContainer, let layout = editor.layoutManager else { return nil }
-        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        // 外接鼠标时系统使用常驻滚动条，会占用约 17pt；测量宽度必须与实际排版宽度一致，否则换行位置不同、末尾被裁掉。
+        let reserved = scroll.scrollerStyle == .legacy && scroll.hasVerticalScroller
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        container.containerSize = NSSize(width: width - reserved, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + editor.textContainerInset.height * 2
         return CGSize(width: width, height: min(maxHeight, max(26, ceil(height))))

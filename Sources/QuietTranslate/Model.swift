@@ -19,9 +19,6 @@ final class TranslationModel: ObservableObject {
     @Published var direction = Direction.auto {
         didSet { if direction != oldValue { invalidateTranslation() } }
     }
-    @Published var style = TranslationStyle.standard {
-        didSet { if style != oldValue { invalidateTranslation() } }
-    }
     let speech = SpeechPlayer()
     @Published var isPinned = false
     @Published var results: [TranslationResult] = []
@@ -53,9 +50,8 @@ final class TranslationModel: ObservableObject {
 
     private var translatedSource = ""
     private var translatedDirection = Direction.auto
-    private var translatedStyle = TranslationStyle.standard
     private var needsTranslation: Bool {
-        source != translatedSource || direction != translatedDirection || style != translatedStyle || settingsChanged
+        source != translatedSource || direction != translatedDirection || settingsChanged
     }
     private var settingsChanged: Bool {
         (try? Settings.loadEngines().popupEngines) != results.map(\.configuration)
@@ -75,7 +71,6 @@ final class TranslationModel: ObservableObject {
         reset(preservingPin: true)
         translatedSource = source
         translatedDirection = direction
-        translatedStyle = style
         if let engineID, results.contains(where: { $0.id == engineID }) { selectedEngineID = engineID }
         if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            source.count <= Settings.maxInput, let engine = selectedResult?.configuration {
@@ -116,7 +111,7 @@ final class TranslationModel: ObservableObject {
     }
 
     private func start(_ engine: EngineConfiguration) {
-        let text = source, direction = direction, style = style, id = UUID()
+        let text = source, direction = direction, id = UUID()
         let dictionaryMode = Settings.general.dictionaryModeEnabled &&
             Phonetics.supports(text) && direction.target(for: text) == "Simplified Chinese"
         requestIDs[engine.id] = id
@@ -134,7 +129,7 @@ final class TranslationModel: ObservableObject {
             do {
                 try Task.checkCancellation()
                 for try await chunk in Translator.stream(text, direction: direction, engine: engine,
-                                                         style: style, dictionaryMode: dictionaryMode) {
+                                                         dictionaryMode: dictionaryMode) {
                     guard requestIDs[engine.id] == id,
                           let i = results.firstIndex(where: { $0.id == engine.id }) else { return }
                     results[i].output += chunk
@@ -201,18 +196,11 @@ final class TranslationModel: ObservableObject {
         outputPhoneticPhase = .idle
     }
 
-    /// 词典释义含词性和例句，不是可回译的句子。
-    var canSwapTranslation: Bool {
-        guard let selectedResult, hasCopyableOutput, !selectedResult.dictionaryMode else { return false }
-        return selectedResult.output.count <= Settings.maxInput
-    }
-
-    func swapTranslationToSource() {
-        guard canSwapTranslation, let selectedResult else { return }
-        let reverse: Direction = direction.target(for: source) == "English" ? .toChinese : .toEnglish
-        source = selectedResult.output
-        direction = reverse
-        translate(using: selectedResult.id)
+    /// 重新打开输入窗口时调用：引擎配置变了就清掉旧译文，保留原文与方向，不自动重译。
+    func reloadEnginesIfChanged() {
+        guard settingsChanged else { return }
+        reset(preservingPin: true)
+        startPhonetics()
     }
 
     private func invalidateTranslation() {
@@ -278,7 +266,6 @@ final class TranslationModel: ObservableObject {
         reset(preservingPin: true)
         translatedSource = source
         translatedDirection = direction
-        translatedStyle = style
         for i in results.indices { results[i].phase = .failed(message) }
     }
 

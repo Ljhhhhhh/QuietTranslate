@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct SelectionLensView: View {
-    private enum Action { case pin, copy, expand, close }
+    private enum Action { case pin, copy, close }
     @ObservedObject var m: TranslationModel
     let close: () -> Void
-    let expand: () -> Void
+    let openInput: () -> Void
     let openSettings: () -> Void
     let openAccessibility: () -> Void
     let heightChanged: (CGFloat) -> Void
@@ -60,10 +60,6 @@ struct SelectionLensView: View {
                 // 钉住后钉住图标常显，其余操作在鼠标移入透镜时渐显。
                 CopyButton(m: m).focusable(m.hasCopyableOutput).focused($focusedAction, equals: .copy)
                     .revealed(showsActions)
-                PanelIconButton(icon: "arrow.up.left.and.arrow.down.right", title: "展开编辑",
-                                hint: "展开编辑（⌘E）", action: expand)
-                    .focusable().focused($focusedAction, equals: .expand)
-                    .revealed(showsActions)
                 PanelIconButton(icon: "xmark", title: "关闭", hint: "关闭（Esc）", action: close)
                     .focusable().focused($focusedAction, equals: .close)
                     .revealed(showsActions)
@@ -89,14 +85,15 @@ struct SelectionLensView: View {
                         Spacer(minLength: 0)
                         Button("打开辅助功能设置", action: openAccessibility)
                             .buttonStyle(PanelPillButtonStyle())
-                        Button("转到输入翻译", action: expand)
+                        Button("转到输入翻译", action: openInput)
                             .buttonStyle(PanelPillButtonStyle(prominent: true))
                     }
                 } else {
                     sourceLine
                     if m.source.count > Settings.maxInput {
                         WarningText(message: "原文过长（上限 \(Settings.maxInput) 字）")
-                        Button("转到输入翻译", action: expand)
+                        Button("转到输入翻译", action: openInput)
+                            .buttonStyle(PanelPillButtonStyle(prominent: true))
                     } else {
                         ResultText(result: result, size: isWord ? 14.5 : 16)
                     }
@@ -109,7 +106,7 @@ struct SelectionLensView: View {
                     } else if case .failed = result.phase {
                         HStack(spacing: 6) {
                             Spacer(minLength: 0)
-                            Button("转到输入翻译", action: expand).buttonStyle(PanelPillButtonStyle())
+                            Button("转到输入翻译", action: openInput).buttonStyle(PanelPillButtonStyle())
                             Button("重试") { m.retry(result.id) }.buttonStyle(PanelPillButtonStyle(prominent: true))
                         }
                     }

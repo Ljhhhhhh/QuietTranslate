@@ -10,6 +10,8 @@ struct InputWorkbenchView: View {
     @State private var hovered = false
     @State private var sourceHeight: CGFloat = 26
     @State private var outputHeight: CGFloat = 28
+    @State private var sourceExpanded = false
+    @State private var reportedHeight: CGFloat = 0
 
     private static let horizontalPadding: CGFloat = 28
     private static let serif = Font.Design.serif
@@ -19,6 +21,7 @@ struct InputWorkbenchView: View {
     }
     private var result: TranslationResult? { m.selectedResult }
     private var isDone: Bool { result?.phase == .done && !(result?.output.isEmpty ?? true) }
+    private var isLoading: Bool { result?.phase == .loading }
     private var hasOutputState: Bool {
         guard let result else { return false }
         return !result.output.isEmpty || result.phase != .idle
@@ -62,7 +65,11 @@ struct InputWorkbenchView: View {
         .celadonPanel(radius: 18)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: showsActions)
-        .onChange(of: desiredHeight, initial: true) { _, height in heightChanged(height) }
+        .onChange(of: desiredHeight, initial: true) { _, height in report(height) }
+        .onChange(of: isLoading) { _, loading in
+            if loading { reportedHeight = desiredHeight } else { report(desiredHeight) }
+        }
+        .onChange(of: isDone) { _, done in if !done { sourceExpanded = false } }
     }
 
     // MARK: 原文
@@ -72,7 +79,10 @@ struct InputWorkbenchView: View {
             if m.source.count > Settings.maxInput {
                 WarningText(message: "原文过长（上限 \(Settings.maxInput) 字）")
             }
-            SourceEditor(text: $m.source, submit: submit, dimmed: isDone, maxHeight: isDone ? 40 : 140)
+            // 翻译完成后原文退为灰色小字；点进原文框即展开为完整原文，再次修改后译文失效、自动恢复。
+            SourceEditor(text: $m.source, submit: submit, dimmed: isDone && !sourceExpanded,
+                         maxHeight: isDone && !sourceExpanded ? 40 : 140,
+                         onActivate: { if isDone { sourceExpanded = true } })
             if Phonetics.supports(m.source), result?.dictionaryMode != true {
                 HStack(spacing: 4) {
                     PhoneticLine(phonetics: m.phonetics, phase: m.phoneticPhase, retry: m.retryPhonetics)
@@ -210,9 +220,6 @@ struct InputWorkbenchView: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
             Group {
-                PanelIconButton(icon: "arrow.uturn.backward", title: "回译", hint: "回译（⌘E）",
-                                action: m.swapTranslationToSource)
-                    .disabled(!m.canSwapTranslation)
                 SpeechButton(player: m.speech, target: .translation, text: result?.output ?? "",
                              language: m.outputSpeechLanguage, available: result?.phase == .done)
                 CopyButton(m: m)
@@ -220,6 +227,13 @@ struct InputWorkbenchView: View {
             .revealed(showsActions)
             PinButton(m: m).revealed(showsActions || m.isPinned)
         }
+    }
+
+    /// 译文流式到达时只增不减：占位条在结束时消失会让窗口先长后缩，造成抖动；结束后再一次回到真实高度。
+    private func report(_ height: CGFloat) {
+        let next = isLoading ? max(height, reportedHeight) : height
+        reportedHeight = next
+        heightChanged(next)
     }
 
     private func submit() {

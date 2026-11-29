@@ -80,9 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var hotKeys: [HotKeyBinding: HotKey] = [:]
     private var captureRegisteredHotKey: ((HotKeyBinding) -> Void)?
     var prevApp: NSRunningApplication?
-    private var prevSelectionApp: NSRunningApplication?
     private var selectionSourceApp: NSRunningApplication?
-    private var selectionExpanded = false
     private var selectionAboveAnchor = false
     private var selectionHeight: CGFloat = 104
     var outsideMonitor: Any?
@@ -154,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             Task { @MainActor in
                 guard let self else { return }
                 if let panel = self.selPanel, panel.isPresented, !self.selModel.isPinned,
-                   !panel.isInteracting(at: location) { self.closeSelection(restoreFocus: false) }
+                   !panel.isInteracting(at: location) { self.closeSelection() }
                 if let panel = self.inPanel, panel.isPresented, !self.inModel.isPinned,
                    !panel.isInteracting(at: location) { self.closeInput(restoreFocus: false) }
             }
@@ -169,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let location = NSEvent.mouseLocation
                 if let panel = self.selPanel, panel.isPresented, window !== panel, !self.selModel.isPinned,
                    !panel.isInteracting(at: location) {
-                    self.closeSelection(restoreFocus: false)
+                    self.closeSelection()
                 }
                 if let panel = self.inPanel, panel.isPresented, window !== panel, !self.inModel.isPinned,
                    !panel.isInteracting(at: location) {
@@ -239,7 +237,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
               !((panel.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false) else { return false }
         let isSelection = panel === selPanel
         guard isSelection || panel === inPanel else { return false }
-        let isWorkbench = !isSelection || selectionExpanded
         let model = isSelection ? selModel : inModel
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
@@ -253,17 +250,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if !event.isARepeat {
                 if model.hasCopyableOutput {
                     if model.copySelected() { close() }
-                } else if isWorkbench, !model.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                } else if !isSelection, !model.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           model.source.count <= Settings.maxInput {
                     model.translate(using: model.selectedEngineID)
                 }
             }
         } else if modifiers == [.command, .shift] && key == "c" {
             if !event.isARepeat { model.copySelected() }
-        } else if modifiers == .command && key == "e" {
-            if !event.isARepeat {
-                if isWorkbench { model.swapTranslationToSource() } else { expandSelection() }
-            }
         } else if modifiers == .command, let key, let number = Int(key), (1...9).contains(number) {
             if !event.isARepeat, model.results.indices.contains(number - 1) {
                 model.selectEngine(model.results[number - 1].id)
@@ -384,10 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             selectionHeight = 104
             p.styleMask.remove(.resizable)
             p.contentMinSize = NSSize(width: 380, height: 104)
-            p.becomesKeyOnlyIfNeeded = true
             let host = NSHostingView(rootView: SelectionLensView(
                 m: selModel, close: { [weak self] in self?.closeSelection() },
-                expand: { [weak self] in self?.expandSelection() },
+                openInput: { [weak self] in self?.openInputFromSelection() },
                 openSettings: { [weak self] in self?.openSettings() },
                 openAccessibility: { Self.openAccessibilitySettings() },
                 heightChanged: { [weak self] in self?.resizeSelection(to: $0) }))
@@ -397,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !p.isPresented || !selModel.isPinned {
             let mouse = NSEvent.mouseLocation
             let anchor = rect?.origin ?? mouse
-            let size = selectionExpanded ? p.frame.size : NSSize(width: 380, height: selectionHeight)
+            let size = NSSize(width: 380, height: selectionHeight)
             let visible = screen(at: anchor)?.visibleFrame ?? .zero
             let below = rect.map { $0.minY - 8 } ?? mouse.y - 8
             let above = rect.map { $0.maxY + 8 } ?? mouse.y + 12
@@ -406,11 +398,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             p.setFrame(NSRect(origin: boundedOrigin(origin, size: size, anchor: anchor), size: size), display: true)
         }
         p.present()
-        if !selectionExpanded { watchSelectionEscape(sourcePID: sourcePID) }
+        watchSelectionEscape(sourcePID: sourcePID)
     }
 
     private func resizeSelection(to measuredHeight: CGFloat) {
-        guard let panel = selPanel, panel.isPresented, !selectionExpanded else { return }
+        guard let panel = selPanel, panel.isPresented else { return }
         let frame = panel.frame
         let anchor = NSPoint(x: frame.midX, y: frame.midY)
         let visible = screen(at: anchor)?.visibleFrame
@@ -453,32 +445,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         else { return false }
         panel.setFrameOrigin(NSPoint(x: topLeft.x, y: topLeft.y - panel.frame.height))
         return true
-    }
-
-    private func expandSelection() {
-        guard let panel = selPanel, panel.isPresented, !selectionExpanded else { return }
-        let sourceApp = NSWorkspace.shared.frontmostApplication
-        prevSelectionApp = sourceApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-            ? selectionSourceApp : sourceApp
-        selectionExpanded = true
-        if selModel.source.isEmpty { selModel.reset(preservingPin: true) }
-        stopWatchingSelectionEscape()
-        closeInput(restoreFocus: false)
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.styleMask.remove(.resizable)
-        panel.contentMinSize = NSSize(width: Self.workbenchWidth, height: Self.workbenchHeights.lowerBound)
-        let frame = panel.frame, size = NSSize(width: Self.workbenchWidth, height: 172)
-        let origin = boundedOrigin(NSPoint(x: frame.minX, y: frame.maxY - size.height), size: size,
-                                   anchor: NSPoint(x: frame.midX, y: frame.midY))
-        let host = NSHostingView(rootView: InputWorkbenchView(
-            m: selModel, close: { [weak self] in self?.closeSelection() },
-            openSettings: { [weak self] in self?.openSettings() },
-            heightChanged: { [weak self] in self?.resizeWorkbench(self?.selPanel, to: $0) }))
-        host.sizingOptions = []
-        panel.contentView = host
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
-        panel.invalidateShadow()
-        focusInput(panel)
     }
 
     static func openAccessibilitySettings() {
@@ -535,8 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         selectionEscapePressed = false
     }
 
-    func closeSelection(restoreFocus: Bool = true) {
-        let restoreApp = restoreFocus && selectionExpanded && NSApp.isActive ? prevSelectionApp : nil
+    func closeSelection() {
         stopWatchingSelectionEscape()
         selectionRequestID = nil
         selectionTask?.cancel()
@@ -545,11 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         selPanel?.dismiss()
         selModel.source = ""
         selModel.direction = .auto
-        selModel.style = .standard
         selModel.isPinned = false
-        restoreApp?.activate()
-        selectionExpanded = false
-        prevSelectionApp = nil
         selectionSourceApp = nil
     }
 
@@ -566,10 +527,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: 输入
     @objc func inputAction() {
         guard requireConfiguration() else { return }
-        if selectionExpanded, let panel = selPanel, panel.isPresented {
-            if selModel.isPinned { focusInput(panel) } else { closeSelection() }
-            return
-        }
         if inPanel?.isPresented == true {
             if inModel.isPinned {
                 NSApp.activate(ignoringOtherApps: true)
@@ -577,9 +534,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             } else { closeInput() }
             return
         }
-        if !selModel.isPinned { closeSelection(restoreFocus: false) }
-        inModel.reset()
-        prevApp = NSWorkspace.shared.frontmostApplication
+        if !selModel.isPinned { closeSelection() }
+        showInput()
+    }
+
+    /// 透镜转到输入窗口：关闭透镜；有原文则带入并立即翻译，没有则保留输入窗口上次的内容。
+    private func openInputFromSelection() {
+        guard requireConfiguration() else { return }
+        let text = selModel.source
+        // 前台若是本应用（点过透镜），恢复目标退回到取词来源应用。
+        let front = NSWorkspace.shared.frontmostApplication
+        let returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            ? selectionSourceApp : front
+        closeSelection()
+        let carried = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if carried {
+            inModel.source = text
+            inModel.translate()
+        }
+        showInput(selectingSource: !carried, returnApp: returnApp)
+    }
+
+    /// 打开输入窗口。原文和译文在关闭后仍留在内存；这里只在引擎配置变化时清掉旧译文。
+    private func showInput(selectingSource: Bool = true, returnApp: NSRunningApplication? = nil) {
+        inModel.reloadEnginesIfChanged()
+        prevApp = returnApp ?? NSWorkspace.shared.frontmostApplication
         var shouldCenter = false
         if inPanel == nil {
             let p = FloatPanel(contentRect: NSRect(x: 0, y: 0, width: Self.workbenchWidth, height: 172),
@@ -604,18 +583,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let v = screen.visibleFrame
             p.setFrameOrigin(NSPoint(x: v.midX - size.width / 2, y: v.midY + v.height * 0.1 - size.height / 2))
         }
-        focusInput(p)
+        focusInput(p, selectingSource: selectingSource)
+        // 关闭时取消了朗读和输出音标请求；重新显示后补查已完成译文的音标。
+        inModel.retryOutputPhonetics()
+        if inModel.phonetics == nil, inModel.phoneticPhase == .idle { inModel.retryPhonetics() }
     }
 
-    private func focusInput(_ p: FloatPanel) {
+    private func focusInput(_ p: FloatPanel, selectingSource: Bool = false) {
         p.contentView?.layoutSubtreeIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
         p.present(makeKey: true)
         p.makeFirstResponder(p.initialFirstResponder)
+        if selectingSource { (p.initialFirstResponder as? NSTextView)?.selectAll(nil) }
         DispatchQueue.main.async { [weak p] in
             guard let p, p.isPresented, p.isKeyWindow, NSApp.isActive else { return }
             p.contentView?.layoutSubtreeIfNeeded()
             p.makeFirstResponder(p.initialFirstResponder)
+            if selectingSource { (p.initialFirstResponder as? NSTextView)?.selectAll(nil) }
         }
     }
 
@@ -625,8 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         inPanel?.makeFirstResponder(nil)
         saveInputPosition()
         inPanel?.dismiss()
-        inModel.source = ""
-        // 只有当前台仍是本应用时才恢复原应用，避免抢走用户新切换的焦点。
+        // 原文和译文留在内存供下次打开；只有当前台仍是本应用时才恢复原应用，避免抢走用户新切换的焦点。
         restoreApp?.activate()
         prevApp = nil
         inModel.isPinned = false
@@ -634,7 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: 设置
     @objc func openSettings() {
-        closeSelection(restoreFocus: false)
+        closeSelection()
         closeInput(restoreFocus: false)
         if settingsWindow == nil {
             let view = SettingsView(

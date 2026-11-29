@@ -21,13 +21,13 @@ struct SettingsView: View {
     }
 
     private enum Template: String, CaseIterable {
-        case ollama = "Ollama", lmStudio = "LM Studio", compatible = "OpenAI 兼容", custom = "自定义"
+        case ollama = "Ollama", lmStudio = "LM Studio", custom = "OpenAI 兼容 / 自定义"
 
         var baseURL: String {
             switch self {
             case .ollama: "http://localhost:11434/v1"
             case .lmStudio: "http://localhost:1234/v1"
-            case .compatible, .custom: ""
+            case .custom: ""
             }
         }
     }

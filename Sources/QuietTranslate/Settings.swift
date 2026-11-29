@@ -45,7 +45,7 @@ enum AppearanceMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct GeneralPreferences: Codable, Equatable {
-    var onlinePhoneticsEnabled = true
+    var onlinePhoneticsEnabled = false
     var dictionaryModeEnabled = true
     var selectionHotKey = HotKeyBinding.defaultSelection
     var inputHotKey = HotKeyBinding.defaultInput
@@ -219,19 +219,6 @@ enum Settings {
     }
 }
 
-enum TranslationStyle: String, CaseIterable, Identifiable {
-    case standard, concise, formal, technical
-
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .standard: "默认"
-        case .concise: "简洁"
-        case .formal: "书面"
-        case .technical: "技术"
-        }
-    }
-}
 
 enum Direction: String, CaseIterable, Identifiable {
     case auto, toChinese, toEnglish

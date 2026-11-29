@@ -5,16 +5,14 @@ import SwiftUI
 // No network or Keychain access: drive request lifetime with controlled streams.
 enum Translator {
     @MainActor static var calls: [(String, String)] = []
-    @MainActor static var styles: [TranslationStyle] = []
     @MainActor static var dictionaryModes: [Bool] = []
     @MainActor static var continuations: [AsyncThrowingStream<String, Error>.Continuation] = []
     @MainActor static func stream(_ text: String, direction: Direction, engine: EngineConfiguration) -> AsyncThrowingStream<String, Error> {
-        stream(text, direction: direction, engine: engine, style: .standard, dictionaryMode: false)
+        stream(text, direction: direction, engine: engine, dictionaryMode: false)
     }
     @MainActor static func stream(_ text: String, direction: Direction, engine: EngineConfiguration,
-                                  style: TranslationStyle, dictionaryMode: Bool) -> AsyncThrowingStream<String, Error> {
+                                  dictionaryMode: Bool) -> AsyncThrowingStream<String, Error> {
         calls.append((engine.id, text))
-        styles.append(style)
         dictionaryModes.append(dictionaryMode)
         return AsyncThrowingStream { continuations.append($0) }
     }
@@ -198,12 +196,11 @@ enum Translator {
         model.reset()
         assert(!model.isPinned)
         model.source = "转瞬即逝"
-        model.style = .formal
         model.direction = .toEnglish
         let previousLookups = MockPhonetics.continuations.count
         model.translate()
         await settle()
-        assert(Translator.styles.last == .formal && Translator.dictionaryModes.last == false)
+        assert(Translator.dictionaryModes.last == false)
         Translator.continuations.last?.yield("fleeting")
         Translator.continuations.last?.finish()
         await settle()
@@ -212,12 +209,7 @@ enum Translator {
         MockPhonetics.continuations.last?.resume(returning: Phonetics(us: "ˈfliːtɪŋ"))
         await settle()
         assert(model.outputPhonetics?.us == "ˈfliːtɪŋ")
-        model.swapTranslationToSource()
-        await settle()
-        assert(model.source == "fleeting" && model.direction == .toChinese)
-        assert(model.outputPhonetics == nil && Translator.dictionaryModes.last == true)
         model.source = "A complete sentence."
-        MockPhonetics.continuations.last?.resume(returning: Phonetics(us: "outdated"))
         Translator.continuations.last?.yield("outdated")
         await settle()
         assert(model.phonetics == nil && !model.hasCopyableOutput)
