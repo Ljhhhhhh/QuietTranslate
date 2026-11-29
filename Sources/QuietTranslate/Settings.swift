@@ -32,12 +32,39 @@ struct HotKeyBinding: Codable, Hashable {
     }
 }
 
+enum AppearanceMode: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+}
+
 struct GeneralPreferences: Codable, Equatable {
     var onlinePhoneticsEnabled = true
     var dictionaryModeEnabled = true
     var selectionHotKey = HotKeyBinding.defaultSelection
     var inputHotKey = HotKeyBinding.defaultInput
     var voiceID: String?
+    var appearance = AppearanceMode.system
+}
+
+// 新增字段时旧配置不含该键；逐项容错，避免丢失已保存的快捷键等设置。
+extension GeneralPreferences {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        onlinePhoneticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .onlinePhoneticsEnabled) ?? onlinePhoneticsEnabled
+        dictionaryModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dictionaryModeEnabled) ?? dictionaryModeEnabled
+        selectionHotKey = try c.decodeIfPresent(HotKeyBinding.self, forKey: .selectionHotKey) ?? selectionHotKey
+        inputHotKey = try c.decodeIfPresent(HotKeyBinding.self, forKey: .inputHotKey) ?? inputHotKey
+        voiceID = try c.decodeIfPresent(String.self, forKey: .voiceID)
+        appearance = (try? c.decodeIfPresent(AppearanceMode.self, forKey: .appearance)).flatMap { $0 } ?? .system
+    }
 }
 
 extension Notification.Name {

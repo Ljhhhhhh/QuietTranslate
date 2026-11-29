@@ -124,6 +124,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                        ("设置…", #selector(openSettings))] {
             menu.addItem(withTitle: t, action: a, keyEquivalent: "").target = self
         }
+        let appearanceItem = NSMenuItem(title: "外观", action: nil, keyEquivalent: "")
+        let appearanceMenu = NSMenu(title: "外观")
+        for mode in AppearanceMode.allCases {
+            let item = appearanceMenu.addItem(withTitle: mode.label, action: #selector(setAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+        }
+        appearanceItem.submenu = appearanceMenu
+        menu.addItem(appearanceItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "检查更新…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                      keyEquivalent: "").target = updaterController
@@ -218,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let shortcut = hotKeys[binding] == nil ? "" : "  \(binding.displayString)"
             statusItem.menu?.items.first { $0.action == action }?.title = title + shortcut
         }
+        NSApp.appearance = general.appearance.nsAppearance
         if !general.onlinePhoneticsEnabled {
             selModel.stopOnlinePhonetics()
             inModel.stopOnlinePhonetics()
@@ -288,9 +298,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updaterController.updater.automaticallyChecksForUpdates.toggle()
     }
 
+    @objc private func setAppearance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = AppearanceMode(rawValue: raw) else { return }
+        var preferences = Settings.general
+        guard preferences.appearance != mode else { return }
+        preferences.appearance = mode
+        Settings.saveGeneral(preferences)
+    }
+
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleAutomaticUpdates) {
             menuItem.state = updaterController.updater.automaticallyChecksForUpdates ? .on : .off
+        } else if menuItem.action == #selector(setAppearance(_:)) {
+            menuItem.state = (menuItem.representedObject as? String) == Settings.general.appearance.rawValue ? .on : .off
         }
         return true
     }

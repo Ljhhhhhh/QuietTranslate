@@ -96,6 +96,11 @@ struct SettingsView: View {
             if page == .general { refreshVoices() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: .quietTranslateSettingsDidChange)) { _ in
+            // 菜单栏也能切换外观；同步，避免设置页用旧值覆盖。
+            let latest = Settings.general
+            if latest != general { general = latest }
+        }
         .onDisappear { stopRecording() }
         .alert("删除这个引擎？", isPresented: $confirmingDelete) {
             Button("取消", role: .cancel) {}
@@ -376,6 +381,17 @@ struct SettingsView: View {
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 12) {
             title("通用与隐私")
+            HStack {
+                rowLabel("外观", detail: "跟随系统，或固定为浅色、深色；立即生效。")
+                Spacer()
+                Picker("外观", selection: $general.appearance) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().modifier(PointerCursor())
+            }
+            .padding(12).settingsCard()
+            .onChange(of: general.appearance) { _, _ in Settings.saveGeneral(general) }
+
             VStack(spacing: 0) {
                 Toggle(isOn: $general.dictionaryModeEnabled) {
                     rowLabel("单词 / 短语使用词典释义", detail: "显示词性、核心释义和一句中文例句。")
