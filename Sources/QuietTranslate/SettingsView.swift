@@ -394,7 +394,7 @@ struct SettingsView: View {
 
             VStack(spacing: 0) {
                 Toggle(isOn: $general.dictionaryModeEnabled) {
-                    rowLabel("单词 / 短语使用词典释义", detail: "显示词性、核心释义和一句中文例句。")
+                    rowLabel("单词 / 短语使用词典释义", detail: "显示词性、核心释义和一句英文例句。")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .toggleStyle(.switch).controlSize(.small).modifier(PointerCursor()).padding(12)
