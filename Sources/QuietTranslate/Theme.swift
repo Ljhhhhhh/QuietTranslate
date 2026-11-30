@@ -53,7 +53,9 @@ private struct PanelMaterial: NSViewRepresentable {
 extension View {
     func celadonPanel(radius: CGFloat = 12) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // 面板内按钮用自己的悬停与选中反馈；系统的键盘焦点蓝框会盖住图标，始终关闭。
         return buttonStyle(PanelButtonStyle()).tint(Celadon.accent).foregroundStyle(Celadon.ink)
+            .focusEffectDisabled()
             .background(Celadon.surfaceTint.background(PanelMaterial()))
             .clipShape(shape)
             .overlay {
