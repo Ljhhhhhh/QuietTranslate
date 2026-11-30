@@ -83,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var selectionSourceApp: NSRunningApplication?
     private var selectionAboveAnchor = false
     private var selectionHeight: CGFloat = 104
+    /// 透镜内容最近一次测得的高度；内容可能在窗口显示前就排好版，显示后需补一次调整。
+    private var selectionMeasuredHeight: CGFloat?
     var outsideMonitor: Any?
     var localPanelMonitor: Any?
     private var selectionEscapeTap: CFMachPort?
@@ -375,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let p = selPanel else { return }
         if !p.isPresented {
             selectionHeight = 104
+            selectionMeasuredHeight = nil
             p.styleMask.remove(.resizable)
             p.contentMinSize = NSSize(width: 380, height: 104)
             let host = NSHostingView(rootView: SelectionLensView(
@@ -398,10 +401,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             p.setFrame(NSRect(origin: boundedOrigin(origin, size: size, anchor: anchor), size: size), display: true)
         }
         p.present()
+        // 取词失败、原文过长等一次性内容不会再触发高度回调，显示后按已测高度补调一次。
+        if let measured = selectionMeasuredHeight { resizeSelection(to: measured) }
         watchSelectionEscape(sourcePID: sourcePID)
     }
 
     private func resizeSelection(to measuredHeight: CGFloat) {
+        selectionMeasuredHeight = measuredHeight
         guard let panel = selPanel, panel.isPresented else { return }
         let frame = panel.frame
         let anchor = NSPoint(x: frame.midX, y: frame.midY)
@@ -534,19 +540,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             } else { closeInput() }
             return
         }
+        // 透镜开着且有原文时按输入快捷键：把这段原文带进输入窗口继续编辑，不必手动复制。
+        if selPanel?.isPresented == true,
+           !selModel.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            openInputFromSelection()
+            return
+        }
         if !selModel.isPinned { closeSelection() }
         showInput()
     }
 
-    /// 透镜转到输入窗口：关闭透镜；有原文则带入并立即翻译，没有则保留输入窗口上次的内容。
+    /// 透镜转到输入窗口：有原文则带入并立即翻译，没有则保留输入窗口上次的内容。透镜已钉住时保留透镜。
     private func openInputFromSelection() {
         guard requireConfiguration() else { return }
         let text = selModel.source
+        let keepLens = selModel.isPinned
         // 前台若是本应用（点过透镜），恢复目标退回到取词来源应用。
         let front = NSWorkspace.shared.frontmostApplication
         let returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier
             ? selectionSourceApp : front
-        closeSelection()
+        if !keepLens { closeSelection() }
         let carried = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if carried {
             inModel.source = text
