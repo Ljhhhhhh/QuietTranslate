@@ -4,18 +4,34 @@
 
 <h1 align="center">QuietTranslate</h1>
 
-<p align="center"><strong>完全开源 · 原生 · 轻量 · 美观</strong></p>
+<p align="center"><strong>划词，或直接输入。译文就在眼前，不打断你。</strong></p>
 
-<p align="center">划词，或直接输入。译文就在这一块面板里。<br>不用打开浏览器。划词时，当前软件的键盘还是你的。</p>
+<p align="center">原生 macOS · 菜单栏常驻 · 本地模型优先 · 完全开源</p>
 
 <p align="center">
   <a href="https://github.com/Ljhhhhhh/QuietTranslate/releases/latest"><strong>下载 macOS 版</strong></a><br>
-  大约 7 MB · macOS 14 或更高 · Apple Silicon
+  约 4 MB · macOS 14 或更高 · Apple Silicon
 </p>
 
-原生 Swift，住在菜单栏里，不进 Dock。⌥D 在选区旁打开单栏透镜，⌥T 打开单栏输入窗口。可以添加本地模型或 OpenAI 兼容服务，密钥保存在钥匙串。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
+    <img src="docs/screenshots/hero-light.png" alt="选中文字后在选区旁出现译文透镜；输入窗口以衬线大字显示译文" width="860">
+  </picture>
+</p>
 
-代码、打包脚本和更新清单都在这个仓库。面板可以钉住，原文和译文都能朗读，开启在线音标后，英文单词旁边会显示美式音标。
+- **划词**：选中文字按 ⌥D，译文贴着选区出现，不抢走当前软件的键盘焦点。
+- **输入**：按 ⌥T，Return 翻译。译文用衬线大字排版，原文退为灰色小字，关闭后原文还在。
+- **单词**：显示词性、释义和一句英文例句，可选在线美式音标，可朗读。
+- **自带引擎**：Ollama、LM Studio 或任何 OpenAI 兼容服务；多个引擎一键切换，密钥保存在钥匙串。
+- **浅色与深色**：原生毛玻璃，跟随系统，也可固定。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dict-dark.png">
+    <img src="docs/screenshots/dict-light.png" alt="划词查单词：词头、音标、词性释义与例句" width="640">
+  </picture>
+</p>
 
 ## 开始用
 
