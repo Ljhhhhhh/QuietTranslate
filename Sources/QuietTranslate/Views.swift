@@ -433,12 +433,19 @@ struct ResultText: View {
     }
 }
 
-/// 词典态输出的一行。提示词要求“英文词性缩写 + 空格 + 释义”，小模型常把词性写成中文并用“；”衔接，这里一并识别并统一成英文缩写。
+/// 词典态输出的一行。提示词要求“英文词性缩写 + 空格 + 释义”，但小模型常写成 noun / n（无句点）或中文“名词；”，
+/// 这里一并识别并统一成带句点的英文缩写；认不出的行按普通文字显示。
 enum DictionaryLine {
     case example(String)
     case sense(pos: String, text: String)
     case plain(String)
 
+    private static let englishPOS: [String: String] = [
+        "noun": "n.", "verb": "v.", "adjective": "adj.", "adverb": "adv.", "pronoun": "pron.",
+        "preposition": "prep.", "conjunction": "conj.", "interjection": "interj.",
+        "n": "n.", "v": "v.", "adj": "adj.", "adv": "adv.", "pron": "pron.", "prep": "prep.",
+        "conj": "conj.", "interj": "interj.", "num": "num.", "art": "art.", "aux": "aux."
+    ]
     private static let chinesePOS: [(String, String)] = [
         ("助动词", "aux."), ("形容词", "adj."), ("感叹词", "interj."), ("名词", "n."), ("动词", "v."),
         ("副词", "adv."), ("代词", "pron."), ("介词", "prep."), ("连词", "conj."), ("数词", "num."), ("冠词", "art.")
@@ -446,11 +453,13 @@ enum DictionaryLine {
     private static let separators = CharacterSet(charactersIn: "；;:：、，, ")
 
     static func parse(_ line: String) -> DictionaryLine {
-        if let label = line.range(of: "^例句[：:]\\s*", options: .regularExpression) {
+        if let label = line.range(of: "^(例句|example)[：:]\\s*", options: [.regularExpression, .caseInsensitive]) {
             return .example(String(line[label.upperBound...]))
         }
-        if let label = line.range(of: "^[a-z]{1,6}\\. ", options: .regularExpression) {
-            return .sense(pos: String(line[label].dropLast()), text: String(line[label.upperBound...]))
+        if let label = line.range(of: "^[A-Za-z]{1,12}\\.?\\s+", options: .regularExpression) {
+            let word = line[label].trimmingCharacters(in: CharacterSet(charactersIn: ". \t")).lowercased()
+            let text = String(line[label.upperBound...])
+            if let pos = englishPOS[word], !text.isEmpty { return .sense(pos: pos, text: text) }
         }
         for (name, abbreviation) in chinesePOS where line.hasPrefix(name) {
             let rest = line.dropFirst(name.count)
