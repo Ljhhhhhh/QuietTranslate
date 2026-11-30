@@ -144,17 +144,16 @@ struct InputWorkbenchView: View {
     }
 
     @ViewBuilder private func dictionaryLine(_ line: String) -> some View {
-        if let label = line.range(of: "^例句[：:]\\s*", options: .regularExpression) {
-            Text(line[label.upperBound...])
-                .font(.system(size: 15, design: Self.serif)).foregroundStyle(Celadon.muted).lineSpacing(5)
-        } else if let label = line.range(of: "^[a-z]{1,6}\\. ", options: .regularExpression) {
+        switch DictionaryLine.parse(line) {
+        case .example(let text):
+            Text(text).font(.system(size: 15, design: Self.serif)).foregroundStyle(Celadon.muted).lineSpacing(5)
+        case .sense(let pos, let text):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(line[label].dropLast())
-                    .font(.system(size: 14, design: Self.serif)).italic().foregroundStyle(Celadon.accent)
-                Text(line[label.upperBound...]).font(.system(size: 19, design: Self.serif)).lineSpacing(6)
+                Text(pos).font(.system(size: 14, design: Self.serif)).italic().foregroundStyle(Celadon.accent)
+                Text(text).font(.system(size: 19, design: Self.serif)).lineSpacing(6)
             }
-        } else {
-            Text(line).font(.system(size: 19, design: Self.serif)).lineSpacing(6)
+        case .plain(let text):
+            Text(text).font(.system(size: 19, design: Self.serif)).lineSpacing(6)
         }
     }
 

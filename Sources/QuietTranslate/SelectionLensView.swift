@@ -119,11 +119,20 @@ struct SelectionLensView: View {
 
     @ViewBuilder private var sourceLine: some View {
         if isWord {
-            Text(m.source).font(.system(size: 21, weight: .semibold)).textSelection(.enabled)
-            HStack(spacing: 4) {
-                PhoneticLine(phonetics: m.phonetics, phase: m.phoneticPhase, retry: m.retryPhonetics)
-                    .foregroundStyle(Celadon.muted)
-                SpeechButton(player: m.speech, target: .source, text: m.source, language: "en-US")
+            let headword = Text(m.source).font(.system(size: 21, weight: .semibold)).textSelection(.enabled)
+            if m.phonetics?.us != nil || m.phoneticPhase != .idle {
+                headword
+                HStack(spacing: 4) {
+                    PhoneticLine(phonetics: m.phonetics, phase: m.phoneticPhase, retry: m.retryPhonetics)
+                        .foregroundStyle(Celadon.muted)
+                    SpeechButton(player: m.speech, target: .source, text: m.source, language: "en-US")
+                }
+            } else {
+                // 没有音标（在线音标关闭等）时，朗读按钮直接贴在词头旁，不另占一行。
+                HStack(spacing: 6) {
+                    headword
+                    SpeechButton(player: m.speech, target: .source, text: m.source, language: "en-US")
+                }
             }
         } else {
             Text(m.source)

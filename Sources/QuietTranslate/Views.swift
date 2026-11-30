@@ -412,23 +412,54 @@ struct ResultText: View {
     }
 
     @ViewBuilder private func dictionaryLine(_ line: String) -> some View {
-        if let label = line.range(of: "^例句[：:]\\s*", options: .regularExpression) {
-            Text(line[label.upperBound...])
+        switch DictionaryLine.parse(line) {
+        case .example(let text):
+            Text(text)
                 .font(.system(size: 13))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .background(Celadon.strip, in: RoundedRectangle(cornerRadius: 8))
-        } else if let label = line.range(of: "^[a-z]{1,6}\\. ", options: .regularExpression) {
+        case .sense(let pos, let text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(line[label].dropLast())
+                Text(pos)
                     .font(.system(size: 11, weight: .semibold)).italic().foregroundStyle(Celadon.accent)
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(Celadon.strip, in: RoundedRectangle(cornerRadius: 4))
-                Text(line[label.upperBound...]).font(.system(size: size)).lineSpacing(6)
+                Text(text).font(.system(size: size)).lineSpacing(6)
             }
-        } else {
-            Text(line).font(.system(size: size)).lineSpacing(6)
+        case .plain(let text):
+            Text(text).font(.system(size: size)).lineSpacing(6)
         }
+    }
+}
+
+/// 词典态输出的一行。提示词要求“英文词性缩写 + 空格 + 释义”，小模型常把词性写成中文并用“；”衔接，这里一并识别并统一成英文缩写。
+enum DictionaryLine {
+    case example(String)
+    case sense(pos: String, text: String)
+    case plain(String)
+
+    private static let chinesePOS: [(String, String)] = [
+        ("助动词", "aux."), ("形容词", "adj."), ("感叹词", "interj."), ("名词", "n."), ("动词", "v."),
+        ("副词", "adv."), ("代词", "pron."), ("介词", "prep."), ("连词", "conj."), ("数词", "num."), ("冠词", "art.")
+    ]
+    private static let separators = CharacterSet(charactersIn: "；;:：、，, ")
+
+    static func parse(_ line: String) -> DictionaryLine {
+        if let label = line.range(of: "^例句[：:]\\s*", options: .regularExpression) {
+            return .example(String(line[label.upperBound...]))
+        }
+        if let label = line.range(of: "^[a-z]{1,6}\\. ", options: .regularExpression) {
+            return .sense(pos: String(line[label].dropLast()), text: String(line[label.upperBound...]))
+        }
+        for (name, abbreviation) in chinesePOS where line.hasPrefix(name) {
+            let rest = line.dropFirst(name.count)
+            // 必须紧跟分隔符，避免把“名词性短语”之类的正文误当成词性。
+            guard let first = rest.unicodeScalars.first, separators.contains(first) else { continue }
+            let text = String(rest).trimmingCharacters(in: separators)
+            if !text.isEmpty { return .sense(pos: abbreviation, text: text) }
+        }
+        return .plain(line)
     }
 }
 
