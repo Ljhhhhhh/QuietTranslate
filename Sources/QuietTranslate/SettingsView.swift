@@ -20,6 +20,16 @@ struct SettingsView: View {
         case selection = "划词翻译", input = "输入翻译"
     }
 
+    private enum EditorField: Hashable {
+        case name, baseURL, model, apiKey
+    }
+
+    private struct StatusMessage: Equatable {
+        enum Tone { case neutral, success, warning }
+        var text = ""
+        var tone: Tone = .neutral
+    }
+
     private enum Template: String, CaseIterable {
         case ollama = "Ollama", lmStudio = "LM Studio", custom = "OpenAI 兼容 / 自定义"
 
@@ -43,7 +53,7 @@ struct SettingsView: View {
     @State private var selectedID: String?
     @State private var keys: [String: String] = [:]
     @State private var clearing = Set<String>()
-    @State private var status = ""
+    @State private var status = StatusMessage()
     @State private var busy = false
     @State private var confirmingDelete = false
     @State private var discovered: (engineID: String, address: String, models: [String])?
@@ -52,7 +62,7 @@ struct SettingsView: View {
     @State private var recordingMonitor: Any?
     @State private var shortcutErrors: [Shortcut: String] = [:]
     @State private var voices: [AVSpeechSynthesisVoice] = []
-    @FocusState private var modelFocused: Bool
+    @FocusState private var focusedField: EditorField?
     private let loadFailure: String?
 
     init(applyHotKeys: @escaping (HotKeyBinding, HotKeyBinding) -> String?,
@@ -86,10 +96,11 @@ struct SettingsView: View {
             case .general: generalPage
             }
         }
-        .frame(width: 660, height: 540)
-        .background(Celadon.surface)
-        .foregroundStyle(Celadon.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Celadon.settingsCanvas)
+        .foregroundStyle(Celadon.settingsInk)
         .tint(Celadon.accent)
+        .ignoresSafeArea()
         .onChange(of: page) { _, _ in stopRecording() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             authorized = AXIsProcessTrusted()
@@ -121,20 +132,21 @@ struct SettingsView: View {
                     Label(item.rawValue, systemImage: item.icon)
                         .font(.system(size: 13, weight: page == item ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8).padding(.vertical, 7)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(page == item ? Celadon.accent : Celadon.ink)
-                .background(page == item ? Celadon.strip : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(page == item ? Celadon.accent : Celadon.settingsInk)
+                .background(page == item ? Celadon.settingsSelected : .clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .accessibilityAddTraits(page == item ? .isSelected : [])
                 .modifier(PointerCursor())
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8).padding(.top, 40)
+        .padding(.horizontal, 8).padding(.top, 42)
         .frame(width: 156)
-        .background(Celadon.sidebar)
+        .background(Celadon.settingsSidebar)
     }
 
     private var selectedIndex: Int? { preferences.engines.firstIndex { $0.id == selectedID } }
@@ -144,51 +156,53 @@ struct SettingsView: View {
     }
 
     private var enginePage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 title("翻译引擎")
                 Spacer()
-                Menu {
-                    ForEach(Template.allCases, id: \.self) { template in
-                        Button(template.rawValue) { addEngine(template) }
+                CeladonMenuButton(title: "添加引擎", leadingIcon: "plus", compact: true) {
+                    Template.allCases.map { template in
+                        CeladonMenuEntry(title: template.rawValue) { addEngine(template) }
                     }
-                } label: {
-                    Label("添加引擎", systemImage: "plus")
                 }
-                .fixedSize().modifier(PointerCursor())
+                .fixedSize()
                 .disabled(busy || loadFailure != nil)
             }
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
 
             if let loadFailure {
                 WarningText(message: loadFailure)
+                    .padding(.horizontal, 20)
                 Spacer(minLength: 0)
             } else if preferences.engines.isEmpty {
                 Text("添加引擎，填写服务地址和模型后保存。")
-                    .foregroundStyle(Celadon.muted)
+                    .foregroundStyle(Celadon.settingsMuted)
+                    .padding(.horizontal, 20)
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
                         engineList
                         if let index = selectedIndex { engineEditor(index) }
                     }
-                    .padding(1)
+                    .padding(.horizontal, 20).padding(.bottom, 10)
                 }
                 .disabled(busy)
+                Hairline()
                 footer
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var engineList: some View {
         VStack(spacing: 0) {
             ForEach(preferences.engines) { engine in
-                if engine.id != preferences.engines.first?.id { Divider() }
+                if engine.id != preferences.engines.first?.id { SettingsHairline() }
                 Button {
                     selectedID = engine.id
-                    status = ""
+                    focusedField = nil
+                    status = StatusMessage()
                 } label: {
                     let isSaved = savedPreferences.engines.contains(engine)
                         && (keys[engine.id]?.isEmpty ?? true) && !clearing.contains(engine.id)
@@ -199,19 +213,25 @@ struct SettingsView: View {
                         Text(engine.name.isEmpty ? "未命名引擎" : engine.name)
                             .fontWeight(.medium).lineLimit(1)
                         if engine.id == preferences.preferredID {
-                            Text("首选").font(.caption).foregroundStyle(Celadon.accent)
+                            Text("首选")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Celadon.accent)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(Celadon.accent.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         }
                         Spacer(minLength: 4)
                         Text(isSaved ? engine.model : "未保存")
-                            .font(.caption).foregroundStyle(Celadon.muted)
+                            .font(.caption)
+                            .foregroundStyle(isSaved ? Celadon.settingsMuted : Celadon.warning)
                             .lineLimit(1).truncationMode(.middle)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 7.5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(selectedID == engine.id ? Celadon.strip : .clear)
+                .background(selectedID == engine.id ? Celadon.settingsSelected : .clear)
                 .accessibilityAddTraits(selectedID == engine.id ? .isSelected : [])
                 .modifier(PointerCursor())
             }
@@ -223,81 +243,154 @@ struct SettingsView: View {
         let engine = preferences.engines[index]
         let preferred = engine.id == preferences.preferredID
         let saved = savedPreferences.engines.contains { $0.id == engine.id }
+        let isClearingKey = clearing.contains(engine.id)
         let models = discovered.flatMap {
             $0.engineID == engine.id && $0.address == engine.baseURL ? $0.models : nil
         } ?? []
 
         return VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 0) {
-                fieldRow("名称") {
-                    TextField("名称", text: $preferences.engines[index].name, prompt: Text("为引擎命名"))
-                }
-                Divider()
-                fieldRow("服务地址") {
-                    TextField("服务地址", text: $preferences.engines[index].baseURL,
-                              prompt: Text("http://localhost:端口/v1"))
-                        .onChange(of: engine.baseURL) { _, _ in
-                            if discovered?.engineID == engine.id { discovered = nil }
+            VStack(alignment: .leading, spacing: 5) {
+                sectionLabel("引擎配置")
+                VStack(spacing: 0) {
+                    fieldRow("名称") {
+                        SettingsFieldWell(focused: focusedField == .name, onTap: { focusedField = .name }) {
+                            TextField("名称", text: $preferences.engines[index].name, prompt: Text("为引擎命名"))
+                                .textFieldStyle(.plain)
+                                .focusEffectDisabled()
+                                .font(.system(size: 13))
+                                .focused($focusedField, equals: .name)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 9)
                         }
-                        .help("OpenAI 兼容的 Base URL，通常以 /v1 结尾")
-                }
-                Divider()
-                fieldRow("模型") {
-                    HStack(spacing: 4) {
-                        TextField("模型", text: $preferences.engines[index].model, prompt: Text("模型 ID"))
-                            .focused($modelFocused)
-                            .onChange(of: modelFocused) { _, focused in
-                                if focused, models.isEmpty { discoverModels(engine) }
+                    }
+                    SettingsHairline()
+                    fieldRow("服务地址") {
+                        SettingsFieldWell(focused: focusedField == .baseURL, onTap: { focusedField = .baseURL }) {
+                            TextField("服务地址", text: $preferences.engines[index].baseURL,
+                                      prompt: Text("http://localhost:端口/v1"))
+                                .textFieldStyle(.plain)
+                                .focusEffectDisabled()
+                                .font(.system(size: 13))
+                                .focused($focusedField, equals: .baseURL)
+                                .onChange(of: engine.baseURL) { _, _ in
+                                    if discovered?.engineID == engine.id { discovered = nil }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 9)
+                                .help("OpenAI 兼容的 Base URL，通常以 /v1 结尾")
+                        }
+                    }
+                    SettingsHairline()
+                    fieldRow("模型") {
+                        SettingsFieldWell(focused: focusedField == .model, onTap: { focusedField = .model }) {
+                            HStack(spacing: 0) {
+                                TextField("模型", text: $preferences.engines[index].model, prompt: Text("模型 ID"))
+                                    .textFieldStyle(.plain)
+                                    .focusEffectDisabled()
+                                    .font(.system(size: 13))
+                                    .focused($focusedField, equals: .model)
+                                    .onChange(of: focusedField) { _, field in
+                                        if field == .model, models.isEmpty { discoverModels(engine) }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.leading, 9)
+                                    .padding(.trailing, models.isEmpty ? 9 : 4)
+                                if !models.isEmpty {
+                                    Rectangle()
+                                        .fill(Celadon.settingsHairline)
+                                        .frame(width: 1, height: 14)
+                                        .accessibilityHidden(true)
+                                    ModelChoices(models: models, selected: $preferences.engines[index].model,
+                                                 reload: { check(engine) })
+                                }
                             }
-                        if !models.isEmpty {
-                            ModelChoices(models: models, selected: $preferences.engines[index].model,
-                                         reload: { check(engine) })
+                        }
+                    }
+                    SettingsHairline()
+                    fieldRow("API Key", detail: "存入钥匙串，可留空") {
+                        SettingsFieldWell(focused: focusedField == .apiKey, warning: isClearingKey,
+                                          onTap: { if !isClearingKey { focusedField = .apiKey } }) {
+                            HStack(spacing: 4) {
+                                SecureField("API Key", text: Binding(
+                                    get: { keys[engine.id] ?? "" },
+                                    set: {
+                                        keys[engine.id] = $0
+                                        if discovered?.engineID == engine.id { discovered = nil }
+                                    }), prompt: Text(isClearingKey ? "保存后清除" : "留空保留已有密钥"))
+                                    .textFieldStyle(.plain)
+                                    .focusEffectDisabled()
+                                    .font(.system(size: 13))
+                                    .focused($focusedField, equals: .apiKey)
+                                    .disabled(isClearingKey)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.leading, 9)
+                                    .padding(.trailing, saved ? 2 : 9)
+                                if saved {
+                                    WellInlineAction(
+                                        title: isClearingKey ? "撤销清除" : "清除密钥",
+                                        warning: isClearingKey
+                                    ) {
+                                        if clearing.contains(engine.id) { clearing.remove(engine.id) }
+                                        else {
+                                            clearing.insert(engine.id)
+                                            if focusedField == .apiKey { focusedField = nil }
+                                        }
+                                        if discovered?.engineID == engine.id { discovered = nil }
+                                    }
+                                    .padding(.trailing, 4)
+                                }
+                            }
                         }
                     }
                 }
-                Divider()
-                fieldRow("API Key", detail: "存入钥匙串，可留空") {
-                    SecureField("API Key", text: Binding(
-                        get: { keys[engine.id] ?? "" },
-                        set: {
-                            keys[engine.id] = $0
-                            if discovered?.engineID == engine.id { discovered = nil }
-                        }), prompt: Text(clearing.contains(engine.id) ? "保存后清除" : "留空保留已有密钥"))
-                        .disabled(clearing.contains(engine.id))
-                }
+                .settingsCard()
             }
-            .settingsCard()
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Text("在翻译窗口中显示")
+                    if preferred {
+                        Text("· 首选始终显示")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Celadon.settingsMuted)
+                    }
+                    Spacer(minLength: 8)
                     Toggle("在翻译窗口中显示", isOn: Binding(
                         get: { preferred || preferences.engines[index].showInPopup },
                         set: { preferences.engines[index].showInPopup = $0 }))
-                        .toggleStyle(.checkbox).modifier(PointerCursor()).disabled(preferred)
-                    Spacer()
-                    if !preferred {
-                        Button("设为首选") { preferences.preferredID = engine.id }
-                            .modifier(PointerCursor())
-                    }
+                        .labelsHidden()
+                        .toggleStyle(.switch).controlSize(.small)
+                        .modifier(PointerCursor()).disabled(preferred)
                 }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                SettingsHairline()
                 HStack {
-                    Button(saved ? "删除引擎" : "删除草稿", role: .destructive) {
-                        if saved { confirmingDelete = true } else { deleteEngine() }
-                    }
-                    .buttonStyle(.borderless).modifier(PointerCursor())
-                    .disabled(saved && preferences.engines.count <= 1)
-                    Spacer()
-                    if saved {
-                        Button(clearing.contains(engine.id) ? "撤销清除" : "清除已存密钥") {
-                            if clearing.contains(engine.id) { clearing.remove(engine.id) }
-                            else { clearing.insert(engine.id) }
-                            if discovered?.engineID == engine.id { discovered = nil }
+                    Text("默认引擎")
+                    Spacer(minLength: 8)
+                    if preferred {
+                        Label("当前首选", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Celadon.accent)
+                            .frame(minHeight: 25)
+                    } else {
+                        CeladonButton(title: "设为首选", kind: .secondary(), compact: true) {
+                            preferences.preferredID = engine.id
                         }
-                        .buttonStyle(.borderless).modifier(PointerCursor())
                     }
                 }
+                .padding(.horizontal, 12).padding(.vertical, 6.5)
+            }
+            .settingsCard()
+
+            HStack {
                 Text("译文请求会发送到所填服务。")
-                    .font(.caption).foregroundStyle(Celadon.muted)
+                    .font(.caption).foregroundStyle(Celadon.settingsMuted)
+                Spacer(minLength: 8)
+                CeladonButton(title: saved ? "删除引擎" : "删除草稿",
+                              kind: .destructive, compact: true, role: .destructive) {
+                    if saved { confirmingDelete = true } else { deleteEngine() }
+                }
+                .disabled(saved && preferences.engines.count <= 1)
             }
             .padding(.horizontal, 2)
         }
@@ -305,22 +398,47 @@ struct SettingsView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if busy { ProgressView().controlSize(.small) }
-            if !status.isEmpty {
-                Text(status).font(.caption).foregroundStyle(Celadon.muted)
-                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.updatesFrequently)
+            if busy {
+                ProgressView().controlSize(.small)
+            } else if !status.text.isEmpty {
+                switch status.tone {
+                case .success:
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Celadon.accent)
+                        .accessibilityHidden(true)
+                case .warning:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Celadon.warning)
+                        .accessibilityHidden(true)
+                case .neutral:
+                    EmptyView()
+                }
+            }
+            if !status.text.isEmpty {
+                Text(status.text)
+                    .font(.caption)
+                    .foregroundStyle(status.tone == .warning ? Celadon.warning : Celadon.settingsMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
             Spacer(minLength: 0)
             if let index = selectedIndex {
                 let engine = preferences.engines[index]
-                Button("检查连接") { check(engine) }
-                    .fixedSize().modifier(PointerCursor())
-                    .disabled(busy || engine.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                CeladonButton(title: "检查连接", kind: .secondary()) {
+                    check(engine)
+                }
+                .fixedSize()
+                .disabled(busy || engine.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Button("保存", action: save).buttonStyle(.borderedProminent)
+            CeladonButton(title: "保存", kind: .primary, minWidth: 74, action: save)
                 .keyboardShortcut("s", modifiers: .command)
-                .fixedSize().modifier(PointerCursor()).disabled(busy || !hasChanges)
+                .fixedSize()
+                .disabled(busy || !hasChanges)
         }
+        .padding(.horizontal, 20).padding(.vertical, 11)
+        .background(Celadon.settingsFooter)
     }
 
     private var shortcutsPage: some View {
@@ -328,24 +446,25 @@ struct SettingsView: View {
             title("快捷键与权限")
             VStack(spacing: 0) {
                 shortcutRow(.selection)
-                Divider()
+                SettingsHairline()
                 shortcutRow(.input)
             }
             .settingsCard()
 
             HStack(spacing: 8) {
-                Circle().fill(authorized ? Color.green : Celadon.warning).frame(width: 8, height: 8)
+                Circle().fill(authorized ? Celadon.accent : Celadon.warning).frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 rowLabel("辅助功能", detail: authorized ? "已授权" : "未授权 · 划词翻译需要此权限")
                 Spacer()
-                Button("打开系统设置", action: openAccessibility).modifier(PointerCursor())
+                CeladonButton(title: "打开系统设置", kind: .secondary(), compact: true, action: openAccessibility)
             }
             .padding(12).settingsCard()
             Text("更改立即生效。按 Esc 取消录制。")
-                .font(.caption).foregroundStyle(Celadon.muted)
+                .font(.caption).foregroundStyle(Celadon.settingsMuted)
+                .padding(.horizontal, 2)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.vertical, 16)
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -359,10 +478,11 @@ struct SettingsView: View {
                 if let warning { Text(warning).font(.caption).foregroundStyle(Celadon.warning) }
             }
             Spacer()
-            Button(recording == shortcut ? "按下新组合…" : binding.displayString) {
+            CeladonButton(title: recording == shortcut ? "按下新组合…" : binding.displayString,
+                          kind: .secondary(active: recording == shortcut), compact: true) {
                 if recording == shortcut { stopRecording() } else { startRecording(shortcut) }
             }
-            .monospaced().tint(Celadon.accent).modifier(PointerCursor())
+            .monospaced()
             .help("点击录制快捷键").accessibilityLabel("录制" + shortcut.rawValue + "快捷键")
             .accessibilityValue(recording == shortcut ? "正在录制" : binding.displayString)
             Button {
@@ -370,8 +490,12 @@ struct SettingsView: View {
                 setShortcut(shortcut, to: defaultBinding)
             } label: {
                 Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 12))
+                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.borderless).modifier(PointerCursor())
+            .buttonStyle(.plain)
+            .foregroundStyle(Celadon.settingsMuted)
+            .modifier(PanelControlFeedback())
             .help("恢复默认快捷键").accessibilityLabel("恢复" + shortcut.rawValue + "默认快捷键")
             .disabled(binding == defaultBinding && isHotKeyRegistered(binding))
         }
@@ -398,7 +522,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .toggleStyle(.switch).controlSize(.small).modifier(PointerCursor()).padding(12)
-                Divider()
+                SettingsHairline()
                 Toggle(isOn: $general.onlinePhoneticsEnabled) {
                     rowLabel("在线获取英文音标", detail: "开启后向剑桥词典查询单词或短语的美式音标；关闭后不发出该请求。")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -412,33 +536,31 @@ struct SettingsView: View {
             HStack {
                 rowLabel("朗读语音", detail: "自动模式优先使用对应语言的高品质语音。")
                 Spacer()
-                Menu {
-                    Button { chooseVoice(nil) } label: {
-                        if general.voiceID == nil { Label("自动", systemImage: "checkmark") }
-                        else { Text("自动") }
-                    }
-                    ForEach(voiceLanguages, id: \.self) { language in
-                        Menu(Locale.current.localizedString(forIdentifier: language) ?? language) {
-                            ForEach(voices.filter { $0.language == language }, id: \.identifier) { voice in
-                                Button { chooseVoice(voice.identifier) } label: {
-                                    if voice.identifier == general.voiceID {
-                                        Label(voiceTitle(voice), systemImage: "checkmark")
-                                    } else {
-                                        Text(voiceTitle(voice))
-                                    }
-                                }
+                CeladonMenuButton(
+                    title: voices.first { $0.identifier == general.voiceID }.map(voiceTitle) ?? "自动",
+                    compact: true
+                ) {
+                    var items = [CeladonMenuEntry(title: "自动", checked: general.voiceID == nil) {
+                        chooseVoice(nil)
+                    }]
+                    for language in voiceLanguages {
+                        let langName = Locale.current.localizedString(forIdentifier: language) ?? language
+                        let langVoices = voices.filter { $0.language == language }.map { voice in
+                            CeladonMenuEntry(title: voiceTitle(voice), checked: voice.identifier == general.voiceID) {
+                                chooseVoice(voice.identifier)
                             }
                         }
+                        items.append(CeladonMenuEntry(title: langName, children: langVoices))
                     }
-                } label: {
-                    Text(voices.first { $0.identifier == general.voiceID }.map(voiceTitle) ?? "自动")
+                    return items
                 }
-                .fixedSize().modifier(PointerCursor()).accessibilityLabel("朗读语音")
+                .fixedSize()
+                .accessibilityLabel("朗读语音")
             }
             .padding(12).settingsCard()
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.vertical, 16)
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -468,22 +590,36 @@ struct SettingsView: View {
         Text(text).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
     }
 
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Celadon.settingsMuted)
+            .padding(.leading, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func rowLabel(_ label: String, detail: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
             Text(label)
-            if let detail { Text(detail).font(.caption).foregroundStyle(Celadon.muted) }
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Celadon.settingsMuted)
+            }
         }
     }
 
     private func fieldRow<Content: View>(_ label: String, detail: String? = nil,
                                          @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8) {
-            rowLabel(label, detail: detail).accessibilityHidden(true)
-            Spacer(minLength: 0)
-            content().labelsHidden().textFieldStyle(.roundedBorder)
-                .frame(width: 242)
+        HStack(spacing: 12) {
+            rowLabel(label, detail: detail)
+                .frame(width: 108, alignment: .leading)
+                .accessibilityHidden(true)
+            content()
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
+        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 
     private func startRecording(_ shortcut: Shortcut) {
@@ -557,7 +693,8 @@ struct SettingsView: View {
         if preferences.engines.isEmpty { preferences.preferredID = engine.id }
         preferences.engines.append(engine)
         selectedID = engine.id
-        status = ""
+        focusedField = .name
+        status = StatusMessage()
     }
 
     private func deleteEngine() {
@@ -568,7 +705,8 @@ struct SettingsView: View {
         if discovered?.engineID == selectedID { discovered = nil }
         if preferences.preferredID == selectedID { preferences.preferredID = preferences.engines.first?.id ?? "" }
         self.selectedID = preferences.engines.isEmpty ? nil : preferences.preferredID
-        status = ""
+        focusedField = nil
+        status = StatusMessage()
     }
 
     private func save() {
@@ -579,18 +717,24 @@ struct SettingsView: View {
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             saved.engines[i].model = saved.engines[i].model.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        do { try saved.validate() } catch { status = error.localizedDescription; return }
+        do { try saved.validate() } catch {
+            status = StatusMessage(text: error.localizedDescription, tone: .warning)
+            return
+        }
         let savedKeys = keys, cleared = clearing
         busy = true
         Task {
             defer { busy = false }
             do {
-                status = try await Task.detached { try Settings.saveEngines(saved, keys: savedKeys, clearing: cleared) }.value
+                let message = try await Task.detached { try Settings.saveEngines(saved, keys: savedKeys, clearing: cleared) }.value
+                status = StatusMessage(text: message, tone: .success)
                 preferences = saved
                 savedPreferences = saved
                 keys = [:]
                 clearing = []
-            } catch { status = error.localizedDescription }
+            } catch {
+                status = StatusMessage(text: error.localizedDescription, tone: .warning)
+            }
         }
     }
 
@@ -609,24 +753,88 @@ struct SettingsView: View {
     private func check(_ engine: EngineConfiguration) {
         let key = clearing.contains(engine.id) ? "" : keys[engine.id].flatMap { $0.isEmpty ? nil : $0 }
         busy = true
-        status = "正在获取模型…"
+        status = StatusMessage(text: "正在获取模型…", tone: .neutral)
         Task {
             defer { busy = false }
             do {
                 let models = try await Translator.fetchModels(engine, keyOverride: key)
                 discovered = (engine.id, engine.baseURL, models)
                 if models.isEmpty {
-                    status = "连接成功，服务未返回可用模型。"
+                    status = StatusMessage(text: "连接成功，服务未返回可用模型。", tone: .warning)
                 } else if engine.model.isEmpty || models.contains(engine.model) {
-                    status = "已发现 \(models.count) 个模型。"
+                    status = StatusMessage(text: "已发现 \(models.count) 个模型。", tone: .success)
                 } else {
-                    status = TranslateError.modelMissing(engine.model).localizedDescription
+                    status = StatusMessage(text: TranslateError.modelMissing(engine.model).localizedDescription,
+                                           tone: .warning)
                 }
             } catch {
                 discovered = nil
-                status = error.localizedDescription
+                status = StatusMessage(text: error.localizedDescription, tone: .warning)
             }
         }
+    }
+}
+
+/// 无框凹陷青雾输入槽：常态无硬描边，悬停微沉，聚焦浮现青瓷细环。
+private struct SettingsFieldWell<Content: View>: View {
+    let focused: Bool
+    var warning = false
+    var onTap: () -> Void = {}
+    @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let fill: Color = focused
+            ? Celadon.settingsWellFocused
+            : (warning ? Celadon.warning.opacity(0.09)
+               : (isHovered ? Celadon.settingsWellHover : Celadon.settingsWell))
+        content()
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .background {
+                shape.fill(fill)
+                    .onTapGesture(perform: onTap)
+            }
+            .clipShape(shape)
+            .overlay {
+                if focused {
+                    shape.strokeBorder(Celadon.accent, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: focused ? Celadon.accent.opacity(0.16) : .clear, radius: 2.5)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: focused)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+            .onHover { isHovered = $0 }
+    }
+}
+
+private struct WellInlineAction: View {
+    let title: String
+    var warning = false
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(warning ? Celadon.warning : (isHovered ? Celadon.accent : Celadon.settingsMuted))
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(
+                    isHovered ? (warning ? Celadon.warning.opacity(0.12) : Celadon.accent.opacity(0.10)) : .clear,
+                    in: shape
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
+        .modifier(PointerCursor())
     }
 }
 
@@ -636,20 +844,34 @@ private struct ModelChoices: View {
     let reload: () -> Void
     @State private var presented = false
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         Button {
             query = ""
             presented.toggle()
         } label: {
-            Image(systemName: "chevron.down").frame(width: 22, height: 22)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Celadon.settingsMuted)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless).modifier(PointerCursor())
+        .buttonStyle(.plain)
+        .modifier(PanelControlFeedback(isPressed: presented))
         .help("选择已发现的模型").accessibilityLabel("选择已发现的模型")
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("搜索模型", text: $query)
-                    .textFieldStyle(.roundedBorder).accessibilityLabel("搜索模型")
+                SettingsFieldWell(focused: searchFocused, onTap: { searchFocused = true }) {
+                    TextField("搜索模型", text: $query)
+                        .textFieldStyle(.plain)
+                        .focusEffectDisabled()
+                        .font(.system(size: 13))
+                        .focused($searchFocused)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 9)
+                        .accessibilityLabel("搜索模型")
+                }
                 let visible = models.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -661,9 +883,14 @@ private struct ModelChoices: View {
                                 HStack {
                                     Text(id).multilineTextAlignment(.leading)
                                     Spacer(minLength: 0)
-                                    if selected == id { Image(systemName: "checkmark") }
+                                    if selected == id {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(Celadon.accent)
+                                    }
                                 }
-                                .padding(4).contentShape(Rectangle())
+                                .padding(.horizontal, 6).padding(.vertical, 4)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).modifier(PanelControlFeedback())
                             .accessibilityAddTraits(selected == id ? .isSelected : [])
@@ -671,25 +898,35 @@ private struct ModelChoices: View {
                     }
                 }
                 .frame(height: min(180, max(24, CGFloat(visible.count) * 26)))
-                if visible.isEmpty { Text("没有匹配的模型").foregroundStyle(Celadon.muted) }
-                Divider()
-                Button("重新获取") {
+                if visible.isEmpty { Text("没有匹配的模型").foregroundStyle(Celadon.settingsMuted) }
+                Hairline()
+                CeladonButton(title: "重新获取", kind: .secondary(), compact: true) {
                     presented = false
                     reload()
                 }
-                .buttonStyle(.borderless).modifier(PointerCursor())
             }
-            .padding(10).frame(width: 250)
-            .background(Celadon.surface)
+            .padding(10).frame(width: 256)
+            .background(Celadon.settingsCanvas)
         }
+    }
+}
+
+private struct SettingsHairline: View {
+    var inset: CGFloat = 12
+    var body: some View {
+        Rectangle()
+            .fill(Celadon.settingsHairline)
+            .frame(height: 0.5)
+            .padding(.leading, inset)
+            .accessibilityHidden(true)
     }
 }
 
 private extension View {
     func settingsCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9)
-        return background(Celadon.field, in: shape)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return background(Celadon.settingsCard, in: shape)
             .clipShape(shape)
-            .overlay { shape.strokeBorder(Celadon.edge, lineWidth: 0.5).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(Celadon.settingsCardEdge, lineWidth: 0.5).allowsHitTesting(false) }
     }
 }
