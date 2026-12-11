@@ -364,6 +364,19 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 SettingsHairline()
+                HStack(spacing: 6) {
+                    Text("单词 / 短语使用词典释义")
+                    Text(general.dictionaryModeEnabled ? "· 翻译专用模型请关闭" : "· 已在通用设置中关闭")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Celadon.settingsMuted)
+                    Spacer(minLength: 8)
+                    Toggle("单词 / 短语使用词典释义", isOn: $preferences.engines[index].dictionaryMode)
+                        .labelsHidden()
+                        .toggleStyle(.switch).controlSize(.small)
+                        .modifier(PointerCursor()).disabled(!general.dictionaryModeEnabled)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                SettingsHairline()
                 HStack {
                     Text("默认引擎")
                     Spacer(minLength: 8)

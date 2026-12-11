@@ -77,6 +77,21 @@ struct EngineConfiguration: Codable, Identifiable, Equatable {
     var baseURL: String
     var model: String
     var showInPopup = false
+    /// 翻译专用模型（如 Hy-MT）无法按词典格式输出，可单独关闭，单词与短语改走直译。
+    var dictionaryMode = true
+}
+
+// 旧配置不含 dictionaryMode；逐项容错，避免整份引擎配置读取失败。
+extension EngineConfiguration {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        baseURL = try c.decode(String.self, forKey: .baseURL)
+        model = try c.decode(String.self, forKey: .model)
+        showInPopup = try c.decodeIfPresent(Bool.self, forKey: .showInPopup) ?? false
+        dictionaryMode = try c.decodeIfPresent(Bool.self, forKey: .dictionaryMode) ?? true
+    }
 }
 
 struct EnginePreferences: Codable, Equatable {

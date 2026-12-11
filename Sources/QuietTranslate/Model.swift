@@ -112,7 +112,7 @@ final class TranslationModel: ObservableObject {
 
     private func start(_ engine: EngineConfiguration) {
         let text = source, direction = direction, id = UUID()
-        let dictionaryMode = Settings.general.dictionaryModeEnabled &&
+        let dictionaryMode = Settings.general.dictionaryModeEnabled && engine.dictionaryMode &&
             Phonetics.supports(text) && direction.target(for: text) == "Simplified Chinese"
         requestIDs[engine.id] = id
         guard let index = results.firstIndex(where: { $0.id == engine.id }) else { return }
