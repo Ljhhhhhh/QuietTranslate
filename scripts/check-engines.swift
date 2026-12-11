@@ -1,4 +1,4 @@
-// Run in an isolated executable: swiftc -parse-as-library Sources/QuietTranslate/{Settings,Speech,Phonetics,Model}.swift scripts/check-engines.swift -o /tmp/quiettranslate-engine-check
+// Run in an isolated executable: swiftc -parse-as-library Sources/QuietTranslate/{Settings,Speech,Phonetics,SystemDictionary,Model}.swift scripts/check-engines.swift -o /tmp/quiettranslate-engine-check
 import Foundation
 import SwiftUI
 

@@ -366,7 +366,7 @@ struct SettingsView: View {
                 SettingsHairline()
                 HStack(spacing: 6) {
                     Text("单词 / 短语使用词典释义")
-                    Text(general.dictionaryModeEnabled ? "· 翻译专用模型请关闭" : "· 已在通用设置中关闭")
+                    Text(general.dictionaryModeEnabled ? "· 关闭后改查系统牛津词典" : "· 已在通用设置中关闭")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Celadon.settingsMuted)
                     Spacer(minLength: 8)

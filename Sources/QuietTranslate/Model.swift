@@ -112,8 +112,11 @@ final class TranslationModel: ObservableObject {
 
     private func start(_ engine: EngineConfiguration) {
         let text = source, direction = direction, id = UUID()
-        let dictionaryMode = Settings.general.dictionaryModeEnabled && engine.dictionaryMode &&
+        let wantsDictionary = Settings.general.dictionaryModeEnabled &&
             Phonetics.supports(text) && direction.target(for: text) == "Simplified Chinese"
+        // 引擎关闭词典释义时改查系统牛津词典；查不到再由该引擎直译。
+        let dictionaryMode = wantsDictionary && engine.dictionaryMode
+        let systemDictionary = wantsDictionary && !engine.dictionaryMode
         requestIDs[engine.id] = id
         guard let index = results.firstIndex(where: { $0.id == engine.id }) else { return }
         results[index].phase = .loading
@@ -127,6 +130,15 @@ final class TranslationModel: ObservableObject {
                 }
             }
             do {
+                try Task.checkCancellation()
+                if systemDictionary, let entry = await Task.detached(operation: { SystemDictionary.lookup(text) }).value {
+                    guard requestIDs[engine.id] == id,
+                          let i = results.firstIndex(where: { $0.id == engine.id }) else { return }
+                    results[i].dictionaryMode = true
+                    results[i].output = entry
+                    results[i].phase = .done
+                    return
+                }
                 try Task.checkCancellation()
                 for try await chunk in Translator.stream(text, direction: direction, engine: engine,
                                                          dictionaryMode: dictionaryMode) {

@@ -1,4 +1,4 @@
-// swiftc -parse-as-library Sources/QuietTranslate/{Settings,Translator,Speech,Phonetics,Model}.swift scripts/check-copy.swift -o /tmp/quiettranslate-copy-check
+// swiftc -parse-as-library Sources/QuietTranslate/{Settings,Translator,Speech,Phonetics,SystemDictionary,Model}.swift scripts/check-copy.swift -o /tmp/quiettranslate-copy-check
 import AppKit
 
 @main struct CopyChecks {
